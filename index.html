@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Family album</title>
+<meta property="og:title" content="Family album">
+<meta property="og:description" content="A private family page.">
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { background: #f5f1e8; color: #22302b; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 16px; line-height: 1.5; }
+  #gate { min-height: 100%; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+  #gate .box { max-width: 380px; width: 100%; background: #fffdf8; border: 1px solid #ddd5c4; border-radius: 18px; padding: 26px; box-shadow: 0 18px 50px rgba(40,40,20,.12); box-sizing: border-box; }
+  #gate h1 { font-family: "Iowan Old Style", Palatino, Georgia, serif; font-style: italic; font-weight: 500; font-size: 24px; margin: 0 0 8px; }
+  #gate p { margin: 0 0 14px; color: #5f6b65; font-size: 15px; }
+  #gate input { width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 12px; border: 1px solid #ddd5c4; font: inherit; font-size: 18px; letter-spacing: .06em; text-transform: uppercase; background: #fff; }
+  #gate button { margin-top: 12px; width: 100%; padding: 12px; border-radius: 999px; border: 0; background: #22302b; color: #f5f1e8; font: inherit; cursor: pointer; }
+  #gate .err { color: #a85a1c; min-height: 22px; margin: 10px 0 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="gate"><div class="box">
+  <h1>Family album</h1>
+  <p id="msg">Opening&hellip;</p>
+  <form id="form" style="display:none">
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ACCESS CODE" aria-label="Access code">
+    <button type="submit">Open</button>
+    <p class="err" id="err"></p>
+  </form>
+</div></div>
+<script>
+"use strict";
+(function () {
+  var WRAP = { salt: "Zr1YyS4tBrVXsCje3NVMvQ", iter: 400000, box: "AvDSeTc8tuFc6_n91eU8pwQazTwhfCo00SDDtQgeeqzzo3gjcWX0CzfHNSSOIJeFS5HXfOZ6-jsmYJ3_" };
+  var S = crypto.subtle, te = new TextEncoder();
+  function unb64(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function b64(a) { var s = ""; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+  function cat(a, b) { var o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; }
+  var encKey = null, nameKey = null;
+  function derive(M) {
+    return Promise.all([S.digest("SHA-256", cat(te.encode("ft-enc:"), M)), S.digest("SHA-256", cat(te.encode("ft-name:"), M))]).then(function (d) {
+      return Promise.all([S.importKey("raw", d[0], "AES-GCM", false, ["decrypt"]), S.importKey("raw", d[1], { name: "HMAC", hash: "SHA-256" }, false, ["sign"])]);
+    }).then(function (k) { encKey = k[0]; nameKey = k[1]; });
+  }
+  function open(key, buf) { buf = new Uint8Array(buf); return S.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12)); }
+  function nameOf(p) { return S.sign("HMAC", nameKey, te.encode(p)).then(function (sig) { var a = new Uint8Array(sig), h = ""; for (var i = 0; i < 20; i++) h += (a[i] < 16 ? "0" : "") + a[i].toString(16); return h; }); }
+  function mime(p) { return /\.png$/i.test(p) ? "image/png" : /\.webp$/i.test(p) ? "image/webp" : /\.gif$/i.test(p) ? "image/gif" : "image/jpeg"; }
+
+  /* pictures: fetched scrambled, unlocked in the browser, shown from memory */
+  var small = new Map(), big = new Map();
+  function load(p) {
+    return nameOf(p).then(function (n) { return fetch("d/" + n + ".bin"); }).then(function (r) { if (!r.ok) throw new Error("missing"); return r.arrayBuffer(); })
+      .then(function (b) { return open(encKey, b); }).then(function (plain) { return URL.createObjectURL(new Blob([plain], { type: mime(p) })); });
+  }
+  window.__ftUrl = function (p) {
+    var isSmall = p.indexOf("/thumbs/") >= 0, m = isSmall ? small : big;
+    if (m.has(p)) { var v = m.get(p); if (!isSmall) { m.delete(p); m.set(p, v); } return v; }
+    var pr = load(p); m.set(p, pr); pr.catch(function () { m.delete(p); });
+    if (!isSmall && m.size > 8) { var oldest = m.keys().next().value, op = m.get(oldest); m.delete(oldest); op.then(function (u) { URL.revokeObjectURL(u); }).catch(function () {}); }
+    return pr;
+  };
+  window.__ftSet = function (img, p) { img.__ftWant = p; img.removeAttribute("src"); window.__ftUrl(p).then(function (u) { if (img.__ftWant === p) img.src = u; }).catch(function () {}); };
+  var io = "IntersectionObserver" in window ? new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); e.target.__ftGo(); } }); }, { rootMargin: "400px" }) : null;
+  window.__ftLazy = function (img, thumb, full, fail) {
+    img.__ftGo = function () { window.__ftUrl(thumb).catch(function () { return window.__ftUrl(full); }).then(function (u) { img.src = u; }).catch(function () { if (fail) fail(); }); };
+    if (io) io.observe(img); else img.__ftGo();
+  };
+
+  function start(M) {
+    return derive(M).then(function () { return fetch("d/app.bin"); }).then(function (r) { return r.arrayBuffer(); }).then(function (b) { return open(encKey, b); }).then(function (plain) {
+      try { localStorage.setItem("ft_key", b64(M)); } catch (e) {}
+      var doc = new DOMParser().parseFromString(new TextDecoder().decode(plain), "text/html");
+      document.title = doc.title;
+      Array.prototype.forEach.call(document.head.querySelectorAll("style"), function (s) { s.remove(); });
+      Array.prototype.forEach.call(doc.head.querySelectorAll("style"), function (s) { document.head.appendChild(document.importNode(s, true)); });
+      var scripts = Array.prototype.slice.call(doc.body.querySelectorAll("script")); scripts.forEach(function (s) { s.remove(); });
+      document.body.innerHTML = doc.body.innerHTML;
+      scripts.forEach(function (s) { var n = document.createElement("script"); n.textContent = s.textContent; document.body.appendChild(n); });
+      return true;
+    });
+  }
+  function ask(note) {
+    document.getElementById("msg").textContent = "This page is private. Open it with the full link you were sent, or type the access code.";
+    document.getElementById("form").style.display = ""; document.getElementById("err").textContent = note || "";
+  }
+  function fromCode(code) {
+    code = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return S.importKey("raw", te.encode(code), "PBKDF2", false, ["deriveKey"]).then(function (k) {
+      return S.deriveKey({ name: "PBKDF2", salt: unb64(WRAP.salt), iterations: WRAP.iter, hash: "SHA-256" }, k, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    }).then(function (wk) { return open(wk, unb64(WRAP.box)); }).then(function (m) { return new Uint8Array(m); });
+  }
+  document.getElementById("form").addEventListener("submit", function (e) {
+    e.preventDefault(); var err = document.getElementById("err"); err.textContent = "Checking\u2026";
+    fromCode(document.getElementById("code").value).then(start).catch(function () { err.textContent = "That code did not work. Check it and try again."; });
+  });
+  if (!S) { document.getElementById("msg").textContent = "This page needs a current browser and a secure (https) link."; return; }
+  var tries = [], h = location.hash.replace(/^#/, "");
+  if (h.length >= 40) tries.push(h);
+  try { var saved = localStorage.getItem("ft_key"); if (saved && tries.indexOf(saved) < 0) tries.push(saved); } catch (e) {}
+  (function next(i) {
+    if (i >= tries.length) return ask(tries.length && h.length >= 40 ? "That link did not open the page. Ask for a fresh link, or type the access code." : "");
+    var M; try { M = unb64(tries[i]); } catch (e) { return next(i + 1); }
+    start(M).catch(function () { next(i + 1); });
+  })(0);
+})();
+</script>
+</body>
+</html>
